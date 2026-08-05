@@ -98,7 +98,9 @@ You need at least one of:
    is reproducible.
 
 See [`nixomatic/SKILL.md`](nixomatic/SKILL.md) for the full skill definition
-including package mappings and command templates.
+including package mappings and command templates, and
+[`nixomatic/SKILL_CARD.md`](nixomatic/SKILL_CARD.md) for the skill card
+(ownership, dependencies, outputs, risks and mitigations).
 
 ## License
 
