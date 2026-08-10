@@ -25,6 +25,7 @@ Nixomatic is your universal package runner. Whenever you need a tool that is not
 - **One-shot tasks:** You need to convert a PDF to text? Use `poppler-utils`. Resize an image? `imagemagick`. Transcode video? `ffmpeg`. Parse JSON? `jq`. Compress files? `p7zip`. Run a spell checker? `aspell`. Any tool available in [nixpkgs](https://search.nixos.org/packages) is at your disposal.
 - **Development environments:** Build, compile, test, lint, format, type-check, or set up a project with the right toolchain.
 - **Missing tool recovery:** When any command fails with "command not found", use nixomatic to provide the missing tool and retry — no permanent installation needed.
+- **Version discovery:** Ask `https://nixomatic.com/versions?p=<package>` which versions of a package can be pinned, or what version a given nixpkgs revision ships. This is a plain HTTP request — no Nix, no Docker, nothing built — so it is also the cheapest way to answer a user's question about what versions exist.
 
 Use this skill whenever you need software that is not installed. This applies to one-shot tasks, development workflows, file conversions, data processing, or anything else where you need a tool that is not on PATH.
 
@@ -123,7 +124,7 @@ Use the short `p` query parameter with comma-separated package names. For exampl
 https://nixomatic.com/?p=nodejs,gnumake
 ```
 
-To pin a specific package version, use `@version` syntax:
+To pin a specific package version, use `@version` syntax. Only versions the index actually has can be pinned, so confirm the version exists first — see [Listing available versions of a package](#listing-available-versions-of-a-package):
 
 ```
 https://nixomatic.com/?p=nodejs@20.11.1,python3
@@ -134,6 +135,96 @@ To pin to a specific nixpkgs revision, use `:revision` syntax:
 ```
 https://nixomatic.com/?p=python3:3b93cf5
 ```
+
+### Version restriction
+
+Versions are not arbitrary. `@version` is resolved against [nixpkgs-multiverse](https://github.com/fzakaria/nixpkgs-multiverse), an index of every version of every package nixpkgs has ever shipped. Only versions that some nixpkgs revision actually packaged can be requested — you cannot ask for an upstream release that nixpkgs never carried, and you cannot ask for a version string that does not match the index exactly (`nodejs@20.11` is not `nodejs@20.11.1`).
+
+nixomatic pins the index to a specific revision and generates flakes against that same revision, so the set of acceptable versions is a property of nixomatic, not of nixpkgs-multiverse's default branch. Determine it by asking nixomatic, as described in the next section.
+
+If the version does not exist in the index, `nix develop` fails at evaluation time — before anything is built — with an error that lists the versions that do exist:
+
+```
+error: multiverse: no revision provides nodejs 99.99.99.
+Known versions: 0.10.21 0.12.7 4.3.1 ... 24.18.0 24.18.1
+```
+
+When this happens, pick a version from the `Known versions` list and retry. Do not guess a neighbouring version number; the index is sparse and skips many upstream releases.
+
+## Listing available versions of a package
+
+Rather than discovering the available versions from a failed build, ask nixomatic's `/versions` endpoint. It answers from the same index revision the generated flake pins, so every version it lists is a version that flake will accept. It needs only `curl` — no Nix, no Docker, nothing built:
+
+```bash
+curl -s 'https://nixomatic.com/versions?p=nodejs'
+```
+
+```json
+["0.10.21", "0.12.7", "…", "24.18.1"]
+```
+
+The list is ordered oldest first, so the last entry is the newest version available.
+
+### Asking about several packages at once
+
+Packages are listed the same way as in a flake URL — comma-separated, or by repeating `p=`. More than one package answers with an object instead of a list, keyed by what was asked for:
+
+```bash
+curl -s 'https://nixomatic.com/versions?p=nodejs,python3'
+```
+
+```json
+{
+  "nodejs": ["0.10.21", "0.12.7", "…", "24.18.1"],
+  "python3": ["3.3.2", "3.4.3", "…", "3.14.6"]
+}
+```
+
+Ask for every package needed in one request rather than one request each.
+
+### Finding what a nixpkgs revision ships
+
+`<package>:<revision>` answers with the version that revision has, instead of every version there is. Use it to find out what a `:revision` pin actually gives — for example one already recorded in a project README — or to compare revisions before choosing one:
+
+```bash
+curl -s 'https://nixomatic.com/versions?p=python3:3b93cf5&p=python3:afb4584'
+```
+
+```json
+{
+  "python3:3b93cf5": ["3.13.11"],
+  "python3:afb4584": ["3.14.6"]
+}
+```
+
+Each spec keeps its own entry, so several revisions of the same package do not collide. The answer is still a list because a revision ships one version of a package, or none — an empty list means that revision has no such package.
+
+Revisions must be commit hashes (7 to 40 hex characters); a branch or channel name is rejected. Unlike a package listing, this evaluates nixpkgs at that revision, so the first request for a revision takes seconds rather than milliseconds.
+
+### What the endpoint rejects
+
+- `<package>@<version>` returns a 400. A version is what this endpoint returns, not something to ask with — request the package and look through the answer instead.
+- Overrides (`pnpm[...]`, `pnpm(...)`) return a 400 as well; they do not change what versions exist.
+
+### Notes
+
+- A package the index does not cover gets an empty list rather than an error, so an empty result means either a misspelled package name or one that was never indexed. Names are nixpkgs attribute names, the same ones used in `p=`.
+- Use the newest listed version unless the project requires otherwise, and prefer omitting `@version` entirely when any version will do.
+- The `x-nixomatic-multiverse-revision` response header names the index revision that answered, which is the same one the generated flake pins.
+- **Never query `github:fzakaria/nixpkgs-multiverse` directly to answer this.** nixomatic pins the index to a specific revision; the upstream default branch is a different, moving revision, so a direct query can list versions nixomatic will reject, or omit versions it would accept.
+
+### Fallback if `/versions` is not available
+
+If `/versions` returns a 404 (an older nixomatic deployment), read the index through the flake URL itself instead. A nixomatic URL carrying at least one `@version` exposes the index it pins as a flake input named `multiverse`:
+
+```bash
+nix \
+    --extra-experimental-features 'nix-command flakes' \
+    eval --impure --json \
+      --expr '(builtins.getFlake "https://nixomatic.com/?p=nodejs@0").inputs.multiverse.multiverse.x86_64-linux.versionsOf "nodejs"'
+```
+
+This prints the same list as a JSON array, oldest first. Query the URL actually being used whenever there is one; otherwise `?p=<package>@0` works as a probe, since the `@0` is never resolved and only makes nixomatic wire in the `multiverse` input. Replace `x86_64-linux` with the current system, and note that `--impure` is required because `builtins.getFlake` will not accept an unlocked URL in pure evaluation mode. This fallback cannot answer what a revision ships.
 
 ## Command Templates
 
@@ -198,6 +289,7 @@ When you need to run a tool that is not installed — for file conversion, data 
          --command -- pdftotext input.pdf output.txt
    ```
 4. **Handle missing packages:** If the command fails because a tool is not found, add the missing package to the URL and retry.
+5. **Handle unavailable versions:** If a pinned `@version` does not exist, the command fails with `multiverse: no revision provides ...` and lists the known versions. Pick one from that list, or drop the pin — one-shot tasks rarely need a specific version.
 
 There is no need to update README.md for one-shot tasks.
 
@@ -207,7 +299,7 @@ When the user asks to build, test, lint, format, or set up a project:
 
 1. **Check for `flake.nix`**: If the project has its own `flake.nix`, use it directly with `nix develop --command -- <cmd>`. Skip the remaining steps.
 
-2. **Check README.md for existing URL**: Look for a `## Development Environment` section containing a `nixomatic.com/?p=` URL. If found, use that URL as the starting point.
+2. **Check README.md for existing URL**: Look for a `## Development Environment` section containing a `nixomatic.com/?p=` URL. If found, use that URL as the starting point. If it pins a nixpkgs revision and you need to know what that actually provides, ask `curl -s 'https://nixomatic.com/versions?p=<package>:<revision>'`.
 
 3. **Analyze project files**: Scan the project root for language files, build tool configs, and other indicators. Determine the required package set using the mappings above.
 
@@ -218,6 +310,8 @@ When the user asks to build, test, lint, format, or set up a project:
 6. **Execute the command**: Run the user's requested operation (build, test, lint, etc.) inside the nixomatic environment using the appropriate command template.
 
 7. **Handle missing packages**: If a command fails because a tool is not found (e.g., `command not found: cmake`), add the missing package to the URL and retry the command.
+
+   **Pin versions the project asks for**: When the project names a specific version (`.nvmrc`, `.python-version`, `.tool-versions`, `go.mod`'s `go` directive, `rust-toolchain.toml`), check it before building — `curl -s 'https://nixomatic.com/versions?p=nodejs'` — and pin the exact match if it is listed. If it is not, pick the closest available version, use that, and tell the user which version was used instead of the one requested. A `@version` that is not in the index fails the whole command with `multiverse: no revision provides ...`, so checking first is cheaper than retrying.
 
 8. **Update README.md**: After a successful command execution, ensure the project's README.md contains an up-to-date `## Development Environment` section with the working nixomatic URL. See the README.md Maintenance section below.
 
@@ -278,7 +372,19 @@ docker run -v nix-store:/nix -v "$PWD:/workspace" -w /workspace --rm -it nixos/n
 | `command not found: <tool>` | Package missing from URL | Add the package to the `p=` parameter and retry |
 | `error: unable to download` | Network issue or invalid URL | Check internet connectivity and verify the URL is well-formed |
 | `error: flake has no attribute` | Unknown package name | Verify the package name exists in nixpkgs (search at https://search.nixos.org/packages) |
+| `error: multiverse: no revision provides <pkg> <version>` | The requested `@version` is not in the nixpkgs-multiverse index | Pick one of the versions listed in the error's `Known versions` line, or list them with `curl 'https://nixomatic.com/versions?p=<package>'`; drop `@version` if any version will do |
 | `docker: command not found` | Docker not installed | Fall back to Nix, or ask user to install Docker |
 | `nix: command not found` | Nix not installed | Fall back to Docker, or ask user to install Nix |
 | `error: experimental Nix feature 'flakes' is disabled` | Old Nix without flakes flag | The `--extra-experimental-features 'nix-command flakes'` flag should handle this; if not, the user needs to update Nix |
 | Permission denied on Docker socket | User not in docker group | The user must have permission to access the Docker daemon; ask them to verify their Docker setup |
+
+Errors from the `/versions` endpoint come back as JSON with an `error` field:
+
+| Response | Cause | Fix |
+|----------|-------|-----|
+| `400` `... pins a version ...` | A `@version` was sent to `/versions` | Ask for the package alone and read the versions out of the answer |
+| `400` `... carries overrides ...` | Overrides were sent to `/versions` | Drop them; they do not change what versions exist |
+| `400` `... is not a nixpkgs revision` | A branch or channel name was used after `:` | Use a commit hash of 7 to 40 hex characters |
+| `502` `Could not evaluate <pkg> at revision <rev>` | That revision does not exist, or its nixpkgs will not evaluate | Verify the revision; a short hash that is not a real commit fails here |
+| `503` `The version index is not loaded yet` | The server has just started | Retry shortly |
+| `[]` (empty, with a 200) | The package is not in the index at all, or the revision has no such package | Check the spelling of the nixpkgs attribute name |

@@ -18,16 +18,18 @@ Use of the skill also implies use of:
 
 - The nixomatic flake generator service at <https://nixomatic.com>, subject to its own terms.
 - [nixpkgs](https://github.com/NixOS/nixpkgs), MIT licensed, and the individual licenses of every package pulled in by a given URL.
+- [nixpkgs-multiverse](https://github.com/fzakaria/nixpkgs-multiverse), which backs `@version` resolution and the version-listing command.
 - The `nixos/nix` Docker image when the Docker runtime path is used.
 
 ## Use Case:
 
 Primary users are **Developers (Coding Agents)** — agents and their supervising developers who need a tool, runtime, or toolchain that is not present on the current machine. Also usable by **External (Open Sourced Agents)** in any environment with outbound network access. Not targeted at **Employees (IT Enterprise Agents)**, since it executes arbitrary software rather than acting on enterprise systems of record.
 
-Two workflows are covered:
+Three workflows are covered:
 
 - **One-shot tasks** — running a single command with a tool that is not on `PATH` (e.g. `pdftotext` from `poppler-utils`, `ffmpeg`, `imagemagick`, `jq`), including recovery from `command not found` failures.
 - **Project development environments** — detecting a project's languages and build tools from its manifest files, running build/test/lint/format commands inside the resulting environment, and recording the working nixomatic URL in a `## Development Environment` section of the project `README.md` so the environment is reproducible by others.
+- **Version discovery** — asking the `/versions` endpoint which versions of a package can be pinned, or what version a given nixpkgs revision ships. This is a read-only HTTPS request that builds nothing and touches no local state.
 
 Not intended as a production runtime, a package manager for long-lived system state, or a substitute for a project's own pinned `flake.nix` (the skill defers to an existing `flake.nix` when one is present).
 
@@ -44,7 +46,7 @@ Credential Type(s): None
 Other requirements:
 
 - Either [Nix](https://nixos.org/download/) with flakes support, or [Docker](https://docs.docker.com/get-docker/) with permission to reach the Docker daemon. The skill probes for `nix` first, then `docker`, and stops with installation links if neither is present.
-- Outbound HTTPS to `nixomatic.com` and to the nixpkgs substituters.
+- Outbound HTTPS to `nixomatic.com` and to the nixpkgs substituters. Listing the versions available for a package needs only `nixomatic.com`; actually building an environment that pins a version with `@version` additionally needs GitHub, where the `nixpkgs-multiverse` index lives.
 - Free disk space for the Nix store (persisted in a `nix-store` volume on the Docker path).
 - On the Docker path, the current working directory is bind-mounted into the container at `/workspace`.
 
@@ -98,7 +100,7 @@ No model card applies: the skill contains no model of its own and runs against w
 
 **Output Format:** String — plain command output (format determined by the tool being run), plus a Markdown `## Development Environment` section containing Nix and Docker command blocks.
 
-**Output Parameters:** 1D. The environment is addressed by a URL of the form `https://nixomatic.com/?p=pkg1,pkg2,...`, optionally with `@version` per package or `:revision` to pin a nixpkgs commit. The README section always carries the same URL in both the Nix and Docker blocks.
+**Output Parameters:** 1D. The environment is addressed by a URL of the form `https://nixomatic.com/?p=pkg1,pkg2,...`, optionally with `@version` per package or `:revision` to pin a nixpkgs commit. `@version` values are constrained to those present in the `nixpkgs-multiverse` index revision nixomatic pins — an unknown version fails at evaluation time with an error listing the known versions for that package, and the same list can be fetched up front from `https://nixomatic.com/versions?p=<package>`, which also reports what version a given revision ships via `?p=<package>:<revision>`. The README section always carries the same URL in both the Nix and Docker blocks.
 
 **Other Properties Related to Output:**
 
