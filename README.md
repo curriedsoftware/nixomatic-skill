@@ -99,7 +99,7 @@ You need at least one of:
 
 See [`nixomatic/SKILL.md`](nixomatic/SKILL.md) for the full skill definition
 including package mappings and command templates, and
-[`nixomatic/SKILL_CARD.md`](nixomatic/SKILL_CARD.md) for the skill card
+[`nixomatic/skill-card.md`](nixomatic/skill-card.md) for the skill card
 (ownership, dependencies, outputs, risks and mitigations).
 
 ## License
