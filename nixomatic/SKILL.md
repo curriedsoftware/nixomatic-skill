@@ -401,4 +401,4 @@ Errors from the `/versions` endpoint come back as JSON with an `error` field:
 | `400` `... is not a nixpkgs revision` | A branch or channel name was used after `:` | Use a commit hash of 7 to 40 hex characters |
 | `502` `Could not evaluate <pkg> at revision <rev>` | That revision does not exist, or its nixpkgs will not evaluate | Verify the revision; a short hash that is not a real commit fails here |
 | `503` `The version index is not loaded yet` | The server has just started | Retry shortly |
-| `[]` (empty, with a 200) | The package is not in the index at all, or the revision has no such package | Check the spelling of the nixpkgs attribute name |
+| `{"<spec>": []}` or `{"<spec>": null}` (with a 200) | The package is not in the index at all, or the revision has no such package | Check the spelling of the nixpkgs attribute name |
