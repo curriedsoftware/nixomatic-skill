@@ -160,14 +160,16 @@ curl -s 'https://nixomatic.com/versions?p=nodejs'
 ```
 
 ```json
-["0.10.21", "0.12.7", "…", "24.18.1"]
+{
+  "nodejs": ["0.10.21", "0.12.7", "…", "24.18.1"]
+}
 ```
 
-The list is ordered oldest first, so the last entry is the newest version available.
+The answer is always an object keyed by the spec exactly as it was asked for, whether one package was requested or many, so it is read the same way every time. Each list is ordered oldest first, so the last entry is the newest version available.
 
 ### Asking about several packages at once
 
-Packages are listed the same way as in a flake URL — comma-separated, or by repeating `p=`. More than one package answers with an object instead of a list, keyed by what was asked for:
+Packages are listed the same way as in a flake URL — comma-separated, or by repeating `p=`. Each gets its own entry:
 
 ```bash
 curl -s 'https://nixomatic.com/versions?p=nodejs,python3'
@@ -192,12 +194,24 @@ curl -s 'https://nixomatic.com/versions?p=python3:3b93cf5&p=python3:afb4584'
 
 ```json
 {
-  "python3:3b93cf5": ["3.13.11"],
-  "python3:afb4584": ["3.14.6"]
+  "python3:3b93cf5": "3.13.11",
+  "python3:afb4584": "3.14.6"
 }
 ```
 
-Each spec keeps its own entry, so several revisions of the same package do not collide. The answer is still a list because a revision ships one version of a package, or none — an empty list means that revision has no such package.
+Each spec keeps its own entry, so several revisions of the same package do not collide. A revision ships one version of a package, so its entry is that version itself rather than a list of one:
+
+```bash
+curl -s 'https://nixomatic.com/versions?p=nodejs:6a55e4c'
+```
+
+```json
+{
+  "nodejs:6a55e4c": "20.15.1"
+}
+```
+
+`null` means that revision has no such package. A bare package and a revision can be mixed in one request; each entry keeps the shape its own spec would have given — a list for the package, a string for the revision.
 
 Revisions must be commit hashes (7 to 40 hex characters); a branch or channel name is rejected. Unlike a package listing, this evaluates nixpkgs at that revision, so the first request for a revision takes seconds rather than milliseconds.
 
@@ -208,7 +222,7 @@ Revisions must be commit hashes (7 to 40 hex characters); a branch or channel na
 
 ### Notes
 
-- A package the index does not cover gets an empty list rather than an error, so an empty result means either a misspelled package name or one that was never indexed. Names are nixpkgs attribute names, the same ones used in `p=`.
+- A package the index does not cover gets an empty list rather than an error (`null` when asked at a revision), so an empty result means either a misspelled package name or one that was never indexed. Names are nixpkgs attribute names, the same ones used in `p=`.
 - Use the newest listed version unless the project requires otherwise, and prefer omitting `@version` entirely when any version will do.
 - The `x-nixomatic-multiverse-revision` response header names the index revision that answered, which is the same one the generated flake pins.
 - **Never query `github:fzakaria/nixpkgs-multiverse` directly to answer this.** nixomatic pins the index to a specific revision; the upstream default branch is a different, moving revision, so a direct query can list versions nixomatic will reject, or omit versions it would accept.
@@ -224,7 +238,7 @@ nix \
       --expr '(builtins.getFlake "https://nixomatic.com/?p=nodejs@0").inputs.multiverse.multiverse.x86_64-linux.versionsOf "nodejs"'
 ```
 
-This prints the same list as a JSON array, oldest first. Query the URL actually being used whenever there is one; otherwise `?p=<package>@0` works as a probe, since the `@0` is never resolved and only makes nixomatic wire in the `multiverse` input. Replace `x86_64-linux` with the current system, and note that `--impure` is required because `builtins.getFlake` will not accept an unlocked URL in pure evaluation mode. This fallback cannot answer what a revision ships.
+This prints the same versions as a bare JSON array, oldest first, without the spec key the endpoint wraps them in. Query the URL actually being used whenever there is one; otherwise `?p=<package>@0` works as a probe, since the `@0` is never resolved and only makes nixomatic wire in the `multiverse` input. Replace `x86_64-linux` with the current system, and note that `--impure` is required because `builtins.getFlake` will not accept an unlocked URL in pure evaluation mode. This fallback cannot answer what a revision ships.
 
 ## Command Templates
 
