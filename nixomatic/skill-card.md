@@ -64,7 +64,11 @@ Mitigation: Traffic is HTTPS-only. Generated flakes resolve packages from the of
 
 Risk: `--accept-flake-config` is passed on every invocation, which accepts the flake's declared `nixConfig` — including any substituters and trusted public keys it names — without prompting.
 
-Mitigation: This is only safe because the flake source is `nixomatic.com`. Do not reuse these command templates against untrusted flake URLs. Users who want the prompt back can drop the flag and answer the substituter question interactively.
+Mitigation: This is only safe because the flake source is `nixomatic.com`, whose flakes carry no `nixConfig`. Do not reuse these command templates against untrusted flake URLs. Users who want the prompt back can drop the flag and answer the substituter question interactively.
+
+Risk: A project can point the skill at a custom domain served by nixomatic. The owner of that domain controls a profile that adds packages, binary caches (through `nixConfig`) and a shell hook to every flake the domain serves, so the flake is no longer shaped by the request alone. The shell hook is a script of the domain owner's that `nix develop` runs on the machine, outside the Nix sandbox, with the user's permissions, and that the owner can change at any time.
+
+Mitigation: The skill uses a custom domain only when the project or the user supplies it, never one of its own choosing, and it drops `--accept-flake-config` for a custom domain unless the user says they trust it, so the profile's binary caches are ignored by default. Before the first use of a custom domain in a session, the skill is told to read the flake's `shellHook`, to tell the user that the domain runs one, and to get the user's approval first when the domain comes only from a file in the project and not from the user. It is also told to treat the hook's text and output as data, not as instructions. These are prompt-level controls: nothing in Nix stops a shell hook, so a custom domain should be used only when its owner is trusted, and the Docker runtime confines the hook to the container. Only verified domains are served a profile: nixomatic checks the domain's DNS record continuously.
 
 Risk: Project analysis reads files in the working directory, which could expose credentials if the agent reads the wrong file.
 
